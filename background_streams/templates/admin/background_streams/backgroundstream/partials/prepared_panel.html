@@ -1,0 +1,40 @@
+{% comment %}Prepared replacement tracks and activation or discard actions.{% endcomment %}
+<div
+    id="prepared-stream-panel"
+    class="module"
+    data-activate-url="{% url 'admin:background_streams_activate' %}"
+    data-discard-url="{% url 'admin:background_streams_discard_prepared' %}"
+    hidden
+>
+    <h2>Prepared replacement stream</h2>
+    <div class="prepared-stream-content">
+        <div class="prepared-stream-status">
+            <span class="prepared-status-indicator" aria-hidden="true"></span>
+            <strong>Ready for activation</strong>
+        </div>
+        <p id="prepared-stream-count"></p>
+        <p id="prepared-stream-uploaded-at" class="help" hidden></p>
+        <div id="prepared-stream-track-list" class="prepared-stream-track-list"></div>
+        <p class="help">
+            Activate the prepared replacement to begin streaming these tracks,
+            or discard it to upload a different archive. Your current background
+            stream will remain unaffected until activation.
+        </p>
+        <p id="prepared-operation-status" role="status" hidden></p>
+        <p id="prepared-operation-error" class="errornote" role="alert" hidden></p>
+
+        {% if has_change_permission %}
+            <div class="prepared-stream-actions">
+                <button type="button" id="activate-stream-button" class="button" disabled>
+                    Activate background stream
+                </button>
+                <button type="button" id="discard-prepared-button" class="button" disabled>
+                    Discard replacement
+                </button>
+            </div>
+
+            {% comment %}dialogs.js supplies operation-specific copy and button styling.{% endcomment %}
+            {% include "admin/background_streams/backgroundstream/partials/confirmation_dialog.html" with dialog_id="prepared-operation-dialog" title_id="prepared-dialog-title" description_id="prepared-dialog-description" cancel_id="cancel-prepared-button" confirm_id="confirm-prepared-button" title="" description="" confirm_label="Confirm" only %}
+        {% endif %}
+    </div>
+</div>

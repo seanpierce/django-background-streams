@@ -1,0 +1,38 @@
+{% comment %}Archive preparation state and actions, updated by the admin JavaScript.{% endcomment %}
+<div
+    id="background-stream-panel"
+    class="module"
+    data-status-url="{% url 'admin:background_streams_status' %}"
+    data-process-url="{% url 'admin:background_streams_process' %}"
+    data-discard-url="{% url 'admin:background_streams_discard' %}"
+    hidden
+>
+    <h2>Background stream preparation</h2>
+    <div class="background-stream-content">
+        <div class="processing-status-row">
+            <p id="processing-status" role="status">Checking processing status...</p>
+            <span id="processing-percentage">0%</span>
+        </div>
+        <progress id="processing-progress" value="0" max="100" aria-label="Archive preparation progress"></progress>
+        <p id="processing-count"></p>
+        <p id="processing-track"></p>
+        <p id="processing-notice" class="help"></p>
+        <p id="processing-error" class="errornote" role="alert" hidden></p>
+
+        {% if has_change_permission %}
+            <div class="processing-actions">
+                <button type="button" id="process-archive-button" class="button" disabled>
+                    Process uploaded archive
+                </button>
+                <button type="button" id="discard-archive-button" class="button" hidden disabled>
+                    Discard archive
+                </button>
+            </div>
+
+            {% include "admin/background_streams/backgroundstream/partials/confirmation_dialog.html" with dialog_id="process-archive-dialog" title_id="process-dialog-title" description_id="process-dialog-description" cancel_id="cancel-process-button" confirm_id="confirm-process-button" title="Process uploaded archive?" description="The uploaded ZIP archive will be extracted, and its audio files will be converted and prepared for streaming." reassurance="Your current background stream will remain unaffected during preparation." confirm_label="Process archive" only %}
+            {% include "admin/background_streams/backgroundstream/partials/confirmation_dialog.html" with dialog_id="discard-archive-dialog" title_id="discard-dialog-title" description_id="discard-dialog-description" cancel_id="cancel-discard-button" confirm_id="confirm-discard-button" title="Discard uploaded archive?" description="The uploaded ZIP archive will be permanently deleted and the pending preparation will be cancelled." reassurance="Your existing background stream and its track listing will remain unaffected." confirm_label="Discard archive" only %}
+        {% endif %}
+
+        <button type="button" id="refresh-stream-button" class="button" hidden>Refresh page</button>
+    </div>
+</div>

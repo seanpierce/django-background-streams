@@ -1,0 +1,61 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "django-background-streams"
+version = "0.1.0"
+description = "Background audio preparation and streaming management for Django"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
+
+authors = [
+    { name = "Sean Pierce" },
+]
+
+dependencies = [
+    "Django>=6.0,<6.1",
+]
+
+keywords = [
+    "django",
+    "icecast",
+    "ezstream",
+    "radio",
+    "audio",
+    "streaming",
+]
+
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Framework :: Django",
+    "Intended Audience :: Developers",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Multimedia :: Sound/Audio",
+]
+
+[project.urls]
+Homepage = "https://github.com/seanpierce/django-background-streams"
+Repository = "https://github.com/seanpierce/django-background-streams"
+Documentation = "https://github.com/seanpierce/django-background-streams#readme"
+Issues = "https://github.com/seanpierce/django-background-streams/issues"
+
+[tool.setuptools]
+include-package-data = false
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["background_streams", "background_streams.*"]
+namespaces = false
+
+[tool.setuptools.package-data]
+background_streams = [
+    "static/background_streams/css/*.css",
+    "static/background_streams/js/*.js",
+    "templates/admin/background_streams/backgroundstream/*.html",
+    "templates/admin/background_streams/backgroundstream/partials/*.html",
+]

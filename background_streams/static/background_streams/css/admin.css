@@ -1,0 +1,398 @@
+/* Shared background stream design tokens */
+:root {
+    --bs-green: #287d46;
+    --bs-green-hover: #20663a;
+    --bs-danger: #b91c1c;
+    --bs-danger-hover: #991b1b;
+    --bs-discard: var(--bs-danger);
+    --bs-ready: #16803d;
+    --bs-progress: #22a06b;
+    --bs-radius: 4px;
+    --bs-border: 1px solid var(--hairline-color);
+    --bs-transition: 150ms ease;
+}
+
+html[data-theme="dark"] {
+    --bs-discard: #ef7777;
+    --bs-ready: var(--bs-progress);
+}
+
+@media (prefers-color-scheme: dark) {
+    html[data-theme="auto"] {
+        --bs-discard: #ef7777;
+        --bs-ready: var(--bs-progress);
+    }
+}
+
+/* Panels and shared controls */
+:is(#background-stream-panel, #prepared-stream-panel) {
+    border: var(--bs-border);
+
+    & button:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+    }
+}
+
+:is(.processing-actions, .prepared-stream-actions) {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+/* Processing */
+#background-stream-panel {
+    --progress-color: var(--bs-progress);
+    --progress-track-color: var(--darkened-bg);
+    margin-bottom: 24px;
+    border-radius: var(--bs-radius);
+    overflow: hidden;
+
+    &[data-status="failed"] {
+        --progress-color: var(--error-fg, #dc2626);
+    }
+
+    &:is([data-status="completed"], [data-status="failed"]) #processing-status {
+        color: var(--progress-color);
+    }
+
+    & button {
+        margin-top: 12px;
+        padding: 10px 15px;
+        border: 0;
+        border-radius: var(--bs-radius);
+        background: var(--button-bg);
+        color: var(--button-fg);
+        font-size: 13px;
+        font-weight: 500;
+        cursor: pointer;
+
+        &:hover:not(:disabled) {
+            background: var(--button-hover-bg);
+        }
+    }
+}
+
+.background-stream-content {
+    padding: 16px;
+}
+
+.processing-status-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+}
+
+#processing-status,
+#processing-percentage {
+    font-size: 14px;
+    font-weight: 600;
+}
+
+#processing-status { margin: 0; }
+
+#processing-percentage {
+    font-variant-numeric: tabular-nums;
+    color: var(--progress-color);
+}
+
+#processing-count,
+#processing-track { margin: 8px 0; }
+
+#processing-progress {
+    display: block;
+    appearance: none;
+    -webkit-appearance: none;
+    width: 100%;
+    height: 14px;
+    margin: 12px 0;
+    border: 0;
+    border-radius: 8px;
+    overflow: hidden;
+    background: var(--progress-track-color);
+    accent-color: var(--progress-color);
+
+    &::-webkit-progress-bar {
+        background: var(--progress-track-color);
+        border-radius: 8px;
+    }
+
+    &::-webkit-progress-value {
+        background: var(--progress-color);
+        border-radius: 8px;
+        transition: width 300ms ease;
+    }
+
+    &::-moz-progress-bar {
+        background: var(--progress-color);
+        border-radius: 8px;
+    }
+}
+
+/* Prepared replacement */
+#prepared-stream-panel {
+    margin-bottom: 20px;
+
+    & .button {
+        padding: 12px 16px;
+        border: 1px solid transparent;
+        border-radius: var(--bs-radius);
+        font-size: 13px;
+        font-weight: 600;
+        line-height: 1;
+        cursor: pointer;
+    }
+}
+
+.prepared-stream-content {
+    padding: 20px;
+
+    & p.help {
+        margin: 12px 0;
+        padding: 0;
+        font-size: 12px;
+        line-height: 1.6;
+    }
+}
+
+.prepared-stream-status {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+    color: var(--bs-ready);
+    font-size: 15px;
+}
+
+.prepared-status-indicator {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--bs-ready);
+    flex-shrink: 0;
+}
+
+#prepared-stream-count {
+    margin: 0 0 12px;
+    padding: 0;
+    font-size: 13px;
+}
+
+.prepared-stream-actions { margin-top: 20px; }
+
+#prepared-operation-status {
+    margin: 16px 0;
+    padding: 12px;
+    border: var(--bs-border);
+    border-radius: var(--bs-radius);
+    background: var(--darkened-bg);
+    font-weight: 500;
+}
+
+#prepared-operation-error { margin: 16px 0; }
+
+/* Track listings */
+.field-track_names .readonly,
+.prepared-stream-track-list {
+    overflow-y: auto;
+    border: var(--bs-border);
+    border-radius: var(--bs-radius);
+    background: var(--darkened-bg);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.field-track_names .readonly {
+    max-height: 300px;
+    padding: 12px;
+}
+
+.prepared-stream-track-list {
+    max-height: 250px;
+    padding: 16px;
+    margin: 16px 0;
+    font-size: 13px;
+    line-height: 1.8;
+}
+
+/* Confirmation dialogs */
+:is(#discard-archive-dialog, #process-archive-dialog, #prepared-operation-dialog) {
+    width: min(480px, calc(100vw - 48px));
+    padding: 0;
+    border: var(--bs-border);
+    border-radius: 8px;
+    background: var(--body-bg);
+    color: var(--body-fg);
+    box-shadow: 0 12px 40px rgb(0 0 0 / 35%);
+
+    &::backdrop { background: rgb(0 0 0 / 65%); }
+
+    & h2 {
+        margin: 0;
+        padding: 16px 20px;
+        background: var(--darkened-bg);
+        color: var(--body-fg);
+        font-size: 16px;
+        font-weight: 600;
+        text-transform: none;
+    }
+}
+
+.discard-dialog-content {
+    padding: 20px;
+
+    & p {
+        margin: 0 0 16px;
+        font-size: 14px;
+        line-height: 1.6;
+    }
+}
+
+.discard-dialog-actions {
+    display: flex;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+/* Django form fields */
+.field-archive legend,
+:is(.field-uploaded_at, .field-activated_at, .field-track_names) label {
+    width: 230px;
+    font-weight: bold;
+}
+
+.form-row.field-archive .help {
+    max-width: 700px;
+    margin: 12px 0 0 240px;
+    padding-left: 0;
+    font-size: 13px;
+    line-height: 1.6;
+    white-space: pre-line;
+    color: var(--body-quiet-color);
+}
+
+@media (max-width: 767px) {
+    .field-archive legend,
+    :is(.field-uploaded_at, .field-activated_at, .field-track_names) label {
+        width: auto;
+    }
+
+    .form-row.field-archive .help { margin-left: 0; }
+}
+
+.field-archive input[type="file"] {
+    color: var(--body-quiet-color);
+    font-size: 13px;
+    cursor: pointer;
+
+    &::file-selector-button {
+        padding: 10px 16px;
+        margin-right: 12px;
+        border: 1px solid var(--border-color);
+        border-radius: var(--bs-radius);
+        background: var(--darkened-bg);
+        color: var(--body-fg);
+        font: inherit;
+        font-weight: 600;
+        cursor: pointer;
+        transition: background-color var(--bs-transition), border-color var(--bs-transition);
+    }
+
+    &:hover:not(:disabled)::file-selector-button {
+        background: var(--selected-bg);
+        border-color: var(--body-quiet-color);
+    }
+
+    &:focus-visible {
+        outline: 2px solid var(--primary);
+        outline-offset: 4px;
+        border-radius: var(--bs-radius);
+    }
+
+    &:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+
+        &::file-selector-button { cursor: not-allowed; }
+    }
+}
+
+.field-archive input[type="submit"].default.archive-upload-button {
+    margin-left: 12px;
+    padding: 10px 16px;
+    border: 0;
+    border-radius: var(--bs-radius);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+
+    &:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+    }
+}
+
+/* Constructive actions: explicit selectors override Django button styles. */
+.field-archive input[type="submit"].default.archive-upload-button,
+#background-stream-panel .processing-actions button#process-archive-button,
+#process-archive-dialog #confirm-process-button,
+#prepared-stream-panel .prepared-stream-actions button#activate-stream-button,
+#prepared-stream-panel #confirm-prepared-button:not(.danger-action) {
+    background: var(--bs-green);
+    border-color: var(--bs-green);
+    color: #fff;
+    transition: background-color var(--bs-transition), border-color var(--bs-transition);
+
+    &:is(:hover, :active):not(:disabled) {
+        background: var(--bs-green-hover);
+        border-color: var(--bs-green-hover);
+    }
+
+    &:focus-visible {
+        outline: 2px solid var(--bs-green);
+        outline-offset: 4px;
+    }
+}
+
+/* Destructive actions */
+#background-stream-panel #discard-archive-button,
+#prepared-stream-panel #discard-prepared-button {
+    background: transparent;
+    border: 1px solid var(--bs-discard);
+    color: var(--bs-discard);
+
+    &:hover:not(:disabled) {
+        background: var(--bs-discard);
+        color: var(--body-bg);
+    }
+}
+
+#background-stream-panel #confirm-discard-button,
+#prepared-stream-panel #confirm-prepared-button.danger-action {
+    background: var(--bs-danger);
+    color: #fff;
+
+    &:hover:not(:disabled) { background: var(--bs-danger-hover); }
+}
+
+/* Respect application visibility state over Django display rules. */
+:is(#background-stream-panel, #prepared-stream-panel)[hidden],
+:is(#background-stream-panel, #prepared-stream-panel) [hidden],
+:is(.field-archive, .field-uploaded_at, .field-activated_at, .field-track_names, .submit-row)[hidden],
+.field-archive .archive-upload-button[hidden],
+.field-archive input[name="archive-clear"],
+.field-archive label[for="archive-clear_id"] {
+    display: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    :is(#background-stream-panel, #prepared-stream-panel) button,
+    .field-archive .archive-upload-button,
+    .field-archive input[type="file"]::file-selector-button,
+    #processing-progress::-webkit-progress-value {
+        transition: none !important;
+    }
+}

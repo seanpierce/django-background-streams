@@ -1,0 +1,18 @@
+{% comment %}
+    Shared confirmation dialog. Explicit IDs retain the JavaScript and CSS contracts.
+    Title and description may be populated dynamically before opening the dialog.
+    The optional reassurance paragraph explains the effect on the current stream.
+{% endcomment %}
+<dialog id="{{ dialog_id }}" aria-labelledby="{{ title_id }}" aria-describedby="{{ description_id }}">
+    <h2 id="{{ title_id }}">{{ title }}</h2>
+    <div class="discard-dialog-content">
+        <p id="{{ description_id }}">{{ description }}</p>
+        {% if reassurance %}
+            <p><strong>{{ reassurance }}</strong></p>
+        {% endif %}
+        <div class="discard-dialog-actions">
+            <button type="button" id="{{ cancel_id }}" class="button" autofocus>Cancel</button>
+            <button type="button" id="{{ confirm_id }}" class="button">{{ confirm_label }}</button>
+        </div>
+    </div>
+</dialog>

@@ -1,0 +1,8 @@
+include LICENSE
+include README.md
+
+recursive-include background_streams/templates *.html
+recursive-include background_streams/static *.css *.js
+
+prune background_streams/__pycache__
+global-exclude *.py[cod]
