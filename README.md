@@ -33,6 +33,7 @@ The application maintains one active stream and one pending replacement. It is d
 - Automatic M3U playlist and Ezstream XML generation with shuffled, continuous playback.
 - Background preparation and activation using separate Python subprocesses.
 - Processing progress, track listings and confirmation dialogs in the admin.
+- Automatic initialization of private runtime directories.
 - Filesystem locking to prevent conflicting operations.
 - Dedicated Ezstream process management with Linux process identity validation.
 - Playback verification and best-effort rollback during activation.
@@ -53,7 +54,7 @@ Preparation does not intentionally interrupt the active stream. Activation requi
 | Icecast | A reachable server with source authentication and a dedicated mountpoint |
 | Django project | Standard admin, authentication, sessions, messages, static files and a `manage.py` at `settings.BASE_DIR` |
 
-The initial release has been tested with Python 3.12 and Django 6.0.6 on Linux. Other Python versions and distributions have not been independently verified. Native Windows and macOS are not supported by the current Linux-specific process management implementation. WSL 2 with a compatible Linux distribution is suitable for local development.
+The package has been tested with Python 3.12 and Django 6.0.6 on Linux. Other Python versions and distributions have not been independently verified. Native Windows and macOS are not supported by the current Linux-specific process management implementation. WSL 2 with a compatible Linux distribution is suitable for local development.
 
 ### Install system dependencies
 
@@ -89,10 +90,10 @@ Activate your host Django project's virtual environment before installing.
 
 ### Install from GitHub
 
-Once the repository and release tag are published, install a pinned release directly using pip:
+Install a pinned release directly from GitHub using pip:
 
 ```bash
-python -m pip install "django-background-streams @ git+https://github.com/seanpierce/django-background-streams.git@v0.1.0"
+python -m pip install "django-background-streams @ git+https://github.com/seanpierce/django-background-streams.git@v0.1.1"
 ```
 
 Git must be installed to use a Git-based installation. No PyPI publication is required.
@@ -116,7 +117,7 @@ python -m pip install -e /path/to/django-background-streams
 If you have built or obtained the release wheel:
 
 ```bash
-python -m pip install /path/to/django_background_streams-0.1.0-py3-none-any.whl
+python -m pip install /path/to/django_background_streams-0.1.1-py3-none-any.whl
 ```
 
 Verify installation:
@@ -184,18 +185,31 @@ The port and mountpoint above are examples, not package defaults. Use your actua
 
 The current implementation uses the Icecast source username `source` and verifies playback over HTTP using the configured host, port and mountpoint. The connection must support that arrangement.
 
-### 3. Prepare private runtime storage
+### 3. Configure private runtime storage
 
-For the example configuration above, run from the directory containing `manage.py`, as the account that will own the runtime files:
+The package automatically creates its required runtime directories
+when needed. No manual directory creation is necessary.
 
-```bash
-mkdir -p runtime/background_streams/{current/audio,temp/audio,temp/uploads}
-chmod 700 runtime/background_streams
-```
+Uploading an archive initializes the required upload storage.
+Preparation and activation initialize the remaining runtime
+directories under the exclusive processing lock.
 
-These commands use Bash brace expansion. If you choose another storage location, create the equivalent directories there. Ensure the Django worker account can read, write and traverse the runtime tree, launch FFmpeg and Ezstream, and manage the associated processes. Run the application and its management commands under the same dedicated service account in production.
+The configured runtime root does not need to exist before
+installation, migration or Django startup. Its parent location
+must be writable by the account running Django.
 
-Keep this directory outside publicly served media and static roots. All runtime subdirectories must reside on the same filesystem so activation can promote assets using renames rather than copying audio collections.
+New runtime directories are created with restrictive permissions
+(`0700`), and uploaded archives use file permissions of `0600`.
+Existing directory permissions are not automatically changed.
+
+Ensure the Django worker account can read, write and traverse the
+runtime tree, launch FFmpeg and Ezstream, and manage the associated
+processes.
+
+Keep the runtime directory outside publicly served media and static
+roots. All runtime subdirectories must reside on the same filesystem
+so activation can promote assets using renames rather than copying
+audio collections.
 
 ### 4. Apply migrations
 
@@ -347,6 +361,14 @@ BACKGROUND_STREAM_ROOT/
 
 Not every directory or file exists at every stage.
 
+Runtime directories are initialized automatically as operations
+require them. Initialization preserves existing files and directories
+and rejects invalid runtime paths and unresolved rollback directories.
+
+If an active stream is recorded, missing permanent stream directories
+are treated as an error rather than silently recreated. Investigate
+missing active assets before attempting another operation.
+
 | Directory | Purpose |
 | --- | --- |
 | `current/` | Active audio collection and streaming configuration. |
@@ -399,7 +421,7 @@ The database records the configured stream, not continuous live broadcast health
 | `services.py` | Audio preparation orchestration. |
 | `stream_audio.py` | ZIP audio extraction, filenames, FFmpeg conversion and FFprobe validation. |
 | `stream_assets.py` | Playlist and XML generation and prepared asset validation. |
-| `stream_storage.py` | Runtime paths and temporary asset cleanup. |
+| `stream_storage.py` | Runtime directory initialization, path validation and temporary asset cleanup. |
 | `activation.py` | Asset promotion, playback verification, metadata commit and rollback orchestration. |
 | `broadcast.py` | Dedicated Ezstream process identity, startup, shutdown and HTTP playback verification. |
 | `processes.py` | Management-command subprocess launch and lock handoff. |
@@ -430,6 +452,91 @@ flowchart TD
 Preparation and activation share an exclusive operation lock. Ezstream itself does not retain the lock, so playback can continue while a new archive is prepared. Filesystem renames avoid an additional full copy of the replacement audio collection.
 
 Broadcast control validates the Linux boot ID, process start time, executable, configuration path and process group before treating a recorded PID as the managed Ezstream process. PID file descriptors help target termination safely. Activation checks that the expected Icecast mount responds with MP3 content and delivers audio bytes; this is a practical startup check, not comprehensive audio decoding or definitive source authentication.
+
+## Local development and testing
+
+The package is developed and tested through a configured Django
+host project. A separate standalone Django test project is not
+required.
+
+Clone the repository:
+
+```bash
+git clone https://github.com/seanpierce/django-background-streams.git
+```
+
+Activate the virtual environment belonging to your host Django
+project and install the package in editable mode:
+
+```bash
+python -m pip install -e /path/to/django-background-streams
+```
+
+Register and configure the application using the Django
+configuration instructions above.
+
+Run the following commands from the host project's directory
+containing `manage.py`:
+
+```bash
+python manage.py check
+python manage.py migrate
+python manage.py test background_streams
+python manage.py makemigrations background_streams --check --dry-run
+```
+
+The v0.1.1 regression suite contains 44 tests covering filesystem
+locking, processing status, audio conversion, asset management,
+runtime initialization, preparation, activation, rollback,
+subprocess launching, broadcast management and admin behavior.
+
+Tests use temporary runtime directories and Django's test database.
+Tests requiring FFmpeg and FFprobe are skipped when those tools
+are unavailable. External broadcast operations are mocked where
+appropriate.
+
+Functional testing against a dedicated Icecast mountpoint is
+recommended before deploying changes to production.
+
+Verify that the host project is importing the editable checkout:
+
+```bash
+python -c 'import background_streams; print(background_streams.__file__)'
+```
+
+Restart the Django development server after modifying package code
+when necessary.
+
+## Production considerations
+
+- Install a pinned package release for reproducible deployments.
+- Run Django and background stream operations under the same
+  dedicated, unprivileged service account.
+- Keep runtime storage outside publicly served directories.
+- Exclude runtime files from version control.
+- Protect the Icecast source password and generated Ezstream XML.
+- Reserve a dedicated Icecast mountpoint.
+- Allow sufficient disk space for active and prepared audio,
+  uploaded archives and temporary conversion files.
+- Configure web server and application upload limits appropriately.
+- Back up the application database and permanent streaming assets.
+- Monitor available disk space, broadcast availability and runtime logs.
+- Restrict administrative access to trusted staff.
+
+Background preparation and activation run as separate subprocesses.
+The package does not require Celery, Redis or an external task queue.
+
+The deployment environment must allow subprocesses to continue
+running independently of the initiating HTTP request. Review the
+process lifecycle and shutdown behavior of your web service manager.
+
+The package does not provide automatic broadcast recovery after a
+server reboot or continuous stream health monitoring. Configure
+external monitoring and an appropriate recovery procedure if required.
+
+Activation includes best-effort rollback, but database and filesystem
+changes are not a single atomic transaction. Unexpected termination
+during activation may require manual recovery.
 
 ## Troubleshooting
 

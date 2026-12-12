@@ -78,6 +78,95 @@ class RuntimeMixin:
         return SimpleNamespace(archive=None, pending_track_names="New.mp3")
 
 
+class RuntimeInitializationTests(RuntimeMixin, SimpleTestCase):
+    """Verify automatic and safe runtime directory initialization."""
+
+    def setUp(self):
+        super().setUp()
+
+        # Simulate a completely fresh installation.
+        shutil.rmtree(self.root)
+
+    def test_creates_missing_runtime_directories(self):
+        self.assertFalse(self.root.exists())
+
+        with processing_lock():
+            stream_storage.initialize_runtime_directories()
+
+        for name in (
+            "",
+            "current",
+            "current/audio",
+            "temp",
+            "temp/audio",
+            "temp/uploads",
+        ):
+            with self.subTest(directory=name):
+                directory = self.root / name
+
+                self.assertTrue(directory.is_dir())
+                self.assertEqual(
+                    stat.S_IMODE(directory.stat().st_mode),
+                    0o700,
+                )
+
+        self.assertFalse((self.root / "rollback").exists())
+        self.assertFalse((self.root / "temp/extraction").exists())
+
+    def test_repeated_initialization_preserves_assets(self):
+        with processing_lock():
+            stream_storage.initialize_runtime_directories()
+
+            self.make_assets("current", "Existing.mp3")
+            before = self.snapshot()
+
+            stream_storage.initialize_runtime_directories()
+
+        self.assertEqual(self.snapshot(), before)
+
+    def test_missing_active_directories_are_not_recreated(self):
+        with processing_lock():
+            with self.assertRaises(FileNotFoundError):
+                stream_storage.initialize_runtime_directories(
+                    require_current=True,
+                )
+
+        self.assertFalse((self.root / "current").exists())
+
+    def test_unresolved_rollback_blocks_initialization(self):
+        with processing_lock():
+            (self.root / "rollback").mkdir()
+
+            with self.assertRaises(RuntimeError):
+                stream_storage.initialize_runtime_directories()
+
+        self.assertFalse((self.root / "current").exists())
+
+    def test_symlinked_directory_is_rejected(self):
+        with processing_lock():
+            target = self.root / "other"
+            target.mkdir()
+
+            (self.root / "current").symlink_to(
+                target,
+                target_is_directory=True,
+            )
+
+            with self.assertRaises(ValueError):
+                stream_storage.initialize_runtime_directories()
+
+        self.assertFalse((target / "audio").exists())
+
+    def test_file_in_place_of_directory_is_rejected(self):
+        with processing_lock():
+            (self.root / "temp").write_text("invalid")
+
+            with self.assertRaises(NotADirectoryError):
+                stream_storage.initialize_runtime_directories()
+
+        self.assertFalse((self.root / "current").exists())
+
+
 class LockTests(RuntimeMixin, SimpleTestCase):
     def test_exclusive_lock_and_release(self):
         self.assertFalse(is_processing_locked())
@@ -431,6 +520,196 @@ class WorkflowTests(RuntimeMixin, TransactionTestCase):
         self.assertIsNone(self.stream.pending_uploaded_at)
         self.assertEqual(self.snapshot(), self.original)
         self.assertFalse((self.root / "temp/audio/New.mp3").exists())
+
+
+class FreshInstallationTests(RuntimeMixin, TransactionTestCase):
+    """Exercise streaming workflows without preexisting runtime directories."""
+
+    def setUp(self):
+        super().setUp()
+
+        shutil.rmtree(self.root)
+
+        self.stream = BackgroundStream.objects.create()
+
+    def prepare_fixture(self):
+        self.make_assets("temp", "New.mp3")
+
+        self.stream.pending_track_names = "New.mp3"
+        self.stream.pending_uploaded_at = timezone.now()
+
+        self.stream.save()
+
+    @skipUnless(
+        shutil.which("ffmpeg") and shutil.which("ffprobe"),
+        "FFmpeg and FFprobe required",
+    )
+    def test_first_preparation_and_activation(self):
+        self.assertFalse(self.root.exists())
+
+        samples = io.BytesIO()
+
+        with wave.open(samples, "wb") as wav:
+            wav.setnchannels(1)
+            wav.setsampwidth(2)
+            wav.setframerate(44100)
+            wav.writeframes(b"\x00\x00" * 22050)
+
+        buffer = io.BytesIO()
+
+        with ZipFile(buffer, "w") as archive:
+            archive.writestr(
+                "Track.wav",
+                samples.getvalue(),
+            )
+
+        self.stream.archive.save(
+            "fixture.zip",
+            ContentFile(buffer.getvalue()),
+            save=False,
+        )
+
+        self.stream.pending_uploaded_at = timezone.now()
+        self.stream.save()
+
+        self.assertFalse((self.root / "current").exists())
+
+        result = services.process_background_stream(self.stream)
+
+        self.stream.refresh_from_db()
+
+        self.assertEqual(result["track_count"], 1)
+        self.assertTrue(self.stream.has_prepared_stream)
+        self.assertFalse(self.stream.has_archive)
+        self.assertTrue((self.root / "current/audio").is_dir())
+        self.assertTrue((self.root / "temp/audio/Track.mp3").is_file())
+
+        with (
+            patch.object(
+                activation,
+                "is_background_stream_running",
+                return_value=False,
+            ),
+            patch.object(
+                activation,
+                "start_background_stream",
+                return_value=12345,
+            ),
+            patch.object(
+                activation,
+                "verify_background_stream",
+                return_value=True,
+            ),
+            patch.object(
+                activation,
+                "stop_background_stream",
+            ),
+        ):
+            result = activation.activate_background_stream(self.stream)
+
+        self.stream.refresh_from_db()
+
+        self.assertEqual(result["track_count"], 1)
+        self.assertTrue(self.stream.has_active_stream)
+        self.assertFalse(self.stream.has_prepared_stream)
+
+        self.assertTrue(
+            (self.root / "current/audio/Track.mp3").is_file()
+        )
+
+        self.assertFalse((self.root / "rollback").exists())
+
+    def test_first_activation_without_current_directory(self):
+        self.prepare_fixture()
+
+        self.assertFalse((self.root / "current").exists())
+
+        with (
+            patch.object(
+                activation,
+                "is_background_stream_running",
+                return_value=False,
+            ),
+            patch.object(
+                activation,
+                "start_background_stream",
+                return_value=12345,
+            ),
+            patch.object(
+                activation,
+                "verify_background_stream",
+                return_value=True,
+            ),
+            patch.object(
+                activation,
+                "stop_background_stream",
+            ),
+        ):
+            result = activation.activate_background_stream(self.stream)
+
+        self.stream.refresh_from_db()
+
+        self.assertEqual(result["track_count"], 1)
+        self.assertTrue(self.stream.has_active_stream)
+        self.assertFalse(self.stream.has_prepared_stream)
+
+        self.assertTrue(
+            (self.root / "current/audio/New.mp3").is_file()
+        )
+
+        self.assertFalse((self.root / "rollback").exists())
+
+    def test_failed_first_activation_preserves_prepared_assets(self):
+        self.prepare_fixture()
+
+        with (
+            patch.object(
+                activation,
+                "is_background_stream_running",
+                return_value=False,
+            ),
+            patch.object(
+                activation,
+                "start_background_stream",
+                return_value=12345,
+            ),
+            patch.object(
+                activation,
+                "verify_background_stream",
+                side_effect=RuntimeError("Verification failed"),
+            ),
+            patch.object(
+                activation,
+                "stop_background_stream",
+            ),
+            self.assertLogs(
+                activation.__name__,
+                level="ERROR",
+            ),
+        ):
+            with self.assertRaisesRegex(
+                RuntimeError,
+                "Verification failed",
+            ):
+                activation.activate_background_stream(self.stream)
+
+        self.stream.refresh_from_db()
+
+        self.assertFalse(self.stream.has_active_stream)
+        self.assertTrue(self.stream.has_prepared_stream)
+
+        self.assertTrue(
+            (self.root / "temp/audio/New.mp3").is_file()
+        )
+
+        self.assertFalse(
+            (self.root / "current/audio/New.mp3").exists()
+        )
+
+        self.assertFalse((self.root / "rollback").exists())
+
+        with processing_lock():
+            stream_assets.validate_prepared_stream(self.stream)
 
 
 class LauncherTests(RuntimeMixin, TransactionTestCase):

@@ -21,6 +21,7 @@ from .stream_assets import (
 )
 from .stream_storage import (
     cleanup_prepared_files,
+    initialize_runtime_directories,
     safely_cleanup_orphaned_archives,
 )
 
@@ -43,9 +44,9 @@ def promote_prepared_assets(root):
     current_dir = root / "current"
     rollback_dir = root / "rollback"
 
-    if rollback_dir.exists():
+    if rollback_dir.exists() or rollback_dir.is_symlink():
         raise RuntimeError(
-            "Unresolved rollback directory exists."
+            "An unresolved rollback directory exists."
         )
 
     if not current_dir.is_dir():
@@ -176,7 +177,7 @@ def activate_background_stream(background_stream, lock_fd=None):
 
         files = validate_prepared_stream(background_stream)
 
-        if rollback_dir.exists():
+        if rollback_dir.exists() or rollback_dir.is_symlink():
             raise RuntimeError(
                 "An unresolved rollback directory exists."
             )
@@ -188,6 +189,14 @@ def activate_background_stream(background_stream, lock_fd=None):
             )
 
         previous_running = is_background_stream_running()
+
+        # Initialize directories required for first-time activation.
+        initialize_runtime_directories(
+            root,
+            require_current=(
+                background_stream.has_active_stream or previous_running
+            ),
+        )
 
         promoted = False
         replacement_started = False

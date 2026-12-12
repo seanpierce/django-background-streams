@@ -9,6 +9,69 @@ from django.conf import settings
 logger = logging.getLogger(__name__)
 
 
+def initialize_runtime_directories(root=None, *, require_current=False):
+    """
+    Create the directory structure required for background streaming.
+
+    Existing files and directories are preserved.
+
+    When require_current is True, the permanent stream directories
+    must already exist.
+
+    The caller must hold the processing lock.
+    """
+    root = Path(
+        settings.BACKGROUND_STREAM_ROOT if root is None else root
+    )
+
+    rollback = root / "rollback"
+
+    if rollback.exists() or rollback.is_symlink():
+        raise RuntimeError(
+            "An unresolved rollback directory exists."
+        )
+
+    current_dir = root / "current"
+    current_audio_dir = current_dir / "audio"
+
+    if require_current:
+        for directory in (current_dir, current_audio_dir):
+            if directory.is_symlink() or not directory.is_dir():
+                raise FileNotFoundError(
+                    f"Existing active stream directory is missing "
+                    f"or invalid: {directory}"
+                )
+
+    directories = (
+        root,
+        current_dir,
+        current_audio_dir,
+        root / "temp",
+        root / "temp" / "audio",
+        root / "temp" / "uploads",
+    )
+
+    # Validate all paths before creating any directories.
+    for directory in directories:
+        if directory.is_symlink():
+            raise ValueError(
+                f"Runtime directory cannot be a symbolic link: {directory}"
+            )
+
+        if directory.exists() and not directory.is_dir():
+            raise NotADirectoryError(
+                f"Invalid runtime directory: {directory}"
+            )
+
+    for directory in directories:
+        directory.mkdir(
+            mode=0o700,
+            parents=True,
+            exist_ok=True,
+        )
+
+    return root
+
 def preparation_directory():
     """Return the temporary workspace, rejecting symlinked directories."""
     root = Path(settings.BACKGROUND_STREAM_ROOT)

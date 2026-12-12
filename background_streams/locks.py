@@ -49,7 +49,11 @@ def processing_lock():
     """Acquire the processing lock for the duration of an operation."""
 
     lock_path = _get_lock_path()
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path.parent.mkdir(
+        mode=0o700,
+        parents=True,
+        exist_ok=True,
+    )
 
     with open(
         lock_path,
