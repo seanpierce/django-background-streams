@@ -7,7 +7,7 @@ through the Django administration interface.
 
 from django.core.management.base import BaseCommand, CommandError
 
-from ...activation import activate_background_stream
+from ...services import activate_background_stream
 from ...models import BackgroundStream
 
 class Command(BaseCommand):
@@ -29,7 +29,7 @@ class Command(BaseCommand):
             default=None,
             help=(
                 "Inherited processing lock file descriptor used "
-                "during asynchronous activation."
+                "during asynchronous services."
             ),
         )
 

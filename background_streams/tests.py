@@ -27,7 +27,7 @@ from django.db import IntegrityError, transaction
 from django.test import RequestFactory, SimpleTestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 
-from . import activation, broadcast, services, status, stream_assets, stream_audio, stream_storage
+from . import broadcast, services, status, stream_assets, stream_audio, stream_storage
 from .admin import BackgroundStreamAdmin
 from .locks import ProcessingInProgressError, inherited_processing_lock, is_processing_locked, processing_lock
 from .models import BackgroundStream
@@ -348,9 +348,9 @@ class AssetTests(RuntimeMixin, SimpleTestCase):
         before = self.snapshot()
         pending = self.snapshot("temp")
         with processing_lock():
-            activation.promote_prepared_assets(self.root)
+            services.promote_prepared_assets(self.root)
             self.assertTrue((self.root / "current/audio/New.mp3").exists())
-            activation.rollback_promoted_assets(self.root)
+            services.rollback_promoted_assets(self.root)
         self.assertEqual(self.snapshot(), before)
         self.assertEqual(self.snapshot("temp"), pending)
         self.assertFalse((self.root / "rollback").exists())
@@ -366,7 +366,7 @@ class AssetTests(RuntimeMixin, SimpleTestCase):
             return rename(path, destination)
         with processing_lock(), patch.object(Path, "rename", fail_on_replacement):
             with self.assertRaises(OSError):
-                activation.promote_prepared_assets(self.root)
+                services.promote_prepared_assets(self.root)
         self.assertEqual(self.snapshot(), before)
         self.assertEqual(self.snapshot("temp"), pending)
         self.assertFalse((self.root / "rollback").exists())
@@ -469,11 +469,11 @@ class WorkflowTests(RuntimeMixin, TransactionTestCase):
 
     def test_activation_commits_only_after_verification(self):
         self.prepare_fixture()
-        with patch.object(activation, "is_background_stream_running", return_value=False), \
-             patch.object(activation, "start_background_stream", return_value=12345), \
-             patch.object(activation, "verify_background_stream", return_value=True) as verify, \
-             patch.object(activation, "stop_background_stream"):
-            result = activation.activate_background_stream(self.stream)
+        with patch.object(services, "is_background_stream_running", return_value=False), \
+             patch.object(services, "start_background_stream", return_value=12345), \
+             patch.object(services, "verify_background_stream", return_value=True) as verify, \
+             patch.object(services, "stop_background_stream"):
+            result = services.activate_background_stream(self.stream)
         verify.assert_called_once()
         self.stream.refresh_from_db()
         self.assertEqual(result["pid"], 12345)
@@ -494,13 +494,13 @@ class WorkflowTests(RuntimeMixin, TransactionTestCase):
             nonlocal running
             running = True
             return 12345
-        with patch.object(activation, "is_background_stream_running", side_effect=lambda: running), \
-             patch.object(activation, "start_background_stream", side_effect=start) as launch, \
-             patch.object(activation, "stop_background_stream", side_effect=stop), \
-             patch.object(activation, "verify_background_stream", side_effect=[RuntimeError("verification failed"), True]), \
-             self.assertLogs(activation.__name__, level="ERROR"):
+        with patch.object(services, "is_background_stream_running", side_effect=lambda: running), \
+             patch.object(services, "start_background_stream", side_effect=start) as launch, \
+             patch.object(services, "stop_background_stream", side_effect=stop), \
+             patch.object(services, "verify_background_stream", side_effect=[RuntimeError("verification failed"), True]), \
+             self.assertLogs(services.__name__, level="ERROR"):
             with self.assertRaisesRegex(RuntimeError, "verification failed"):
-                activation.activate_background_stream(self.stream)
+                services.activate_background_stream(self.stream)
         self.stream.refresh_from_db()
         self.assertEqual(launch.call_count, 2)
         self.assertTrue(running)
@@ -514,7 +514,7 @@ class WorkflowTests(RuntimeMixin, TransactionTestCase):
 
     def test_discard_prepared_preserves_active_stream(self):
         self.prepare_fixture()
-        activation.discard_prepared_stream(self.stream)
+        services.discard_prepared_stream(self.stream)
         self.stream.refresh_from_db()
         self.assertFalse(self.stream.has_prepared_stream)
         self.assertIsNone(self.stream.pending_uploaded_at)
@@ -586,26 +586,26 @@ class FreshInstallationTests(RuntimeMixin, TransactionTestCase):
 
         with (
             patch.object(
-                activation,
+                services,
                 "is_background_stream_running",
                 return_value=False,
             ),
             patch.object(
-                activation,
+                services,
                 "start_background_stream",
                 return_value=12345,
             ),
             patch.object(
-                activation,
+                services,
                 "verify_background_stream",
                 return_value=True,
             ),
             patch.object(
-                activation,
+                services,
                 "stop_background_stream",
             ),
         ):
-            result = activation.activate_background_stream(self.stream)
+            result = services.activate_background_stream(self.stream)
 
         self.stream.refresh_from_db()
 
@@ -626,26 +626,26 @@ class FreshInstallationTests(RuntimeMixin, TransactionTestCase):
 
         with (
             patch.object(
-                activation,
+                services,
                 "is_background_stream_running",
                 return_value=False,
             ),
             patch.object(
-                activation,
+                services,
                 "start_background_stream",
                 return_value=12345,
             ),
             patch.object(
-                activation,
+                services,
                 "verify_background_stream",
                 return_value=True,
             ),
             patch.object(
-                activation,
+                services,
                 "stop_background_stream",
             ),
         ):
-            result = activation.activate_background_stream(self.stream)
+            result = services.activate_background_stream(self.stream)
 
         self.stream.refresh_from_db()
 
@@ -664,26 +664,26 @@ class FreshInstallationTests(RuntimeMixin, TransactionTestCase):
 
         with (
             patch.object(
-                activation,
+                services,
                 "is_background_stream_running",
                 return_value=False,
             ),
             patch.object(
-                activation,
+                services,
                 "start_background_stream",
                 return_value=12345,
             ),
             patch.object(
-                activation,
+                services,
                 "verify_background_stream",
                 side_effect=RuntimeError("Verification failed"),
             ),
             patch.object(
-                activation,
+                services,
                 "stop_background_stream",
             ),
             self.assertLogs(
-                activation.__name__,
+                services.__name__,
                 level="ERROR",
             ),
         ):
@@ -691,7 +691,7 @@ class FreshInstallationTests(RuntimeMixin, TransactionTestCase):
                 RuntimeError,
                 "Verification failed",
             ):
-                activation.activate_background_stream(self.stream)
+                services.activate_background_stream(self.stream)
 
         self.stream.refresh_from_db()
 

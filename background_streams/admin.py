@@ -14,7 +14,7 @@ from django.urls import path, reverse
 from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 
-from .activation import discard_prepared_stream
+from .services import discard_prepared_stream
 from .locks import ProcessingInProgressError, is_processing_locked, processing_lock
 from .models import BackgroundStream
 from .services import (
@@ -174,7 +174,7 @@ class BackgroundStreamAdmin(admin.ModelAdmin):
         return HttpResponseRedirect(url)
 
     def _notify_activation_success(self, request):
-        """Consume the session marker only after a completed new activation."""
+        """Consume the session marker only after a completed new services."""
         pending = request.session.get(ACTIVATION_SESSION_KEY)
         if not pending or is_processing_locked():
             return

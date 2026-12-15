@@ -95,7 +95,7 @@ class BackgroundStream(models.Model):
 
     @property
     def has_prepared_stream(self):
-        """Determine whether a prepared replacement awaits activation."""
+        """Determine whether a prepared replacement awaits services."""
 
         return bool(
             self.pending_track_names
