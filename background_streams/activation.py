@@ -28,130 +28,90 @@ from .stream_storage import (
 
 logger = logging.getLogger(__name__)
 
+STREAM_ASSETS = ("audio", "playlist.m3u", "ezstream.xml")
+
+
+def _move_assets(source, destination, completed):
+    """Move stream assets and record successful moves for recovery."""
+    for name in STREAM_ASSETS:
+        src = source / name
+        dst = destination / name
+
+        if src.is_symlink():
+            raise ValueError(f"Invalid stream asset: {src}")
+
+        if not src.exists():
+            continue
+
+        if dst.exists() or dst.is_symlink():
+            raise FileExistsError(f"Stream asset already exists: {dst}")
+
+        src.rename(dst)
+        completed.append((src, dst))
+
+
 def promote_prepared_assets(root):
-    """
-    Move prepared streaming assets into the current directory.
-
-    Preserve previous assets in rollback/ until activation
-    has been verified.
-
-    Caller must hold the processing lock and stop any existing
-    managed Ezstream process before calling this function.
-    """
+    """Replace the current collection, preserving the previous assets."""
     root = Path(root)
+    current = root / "current"
+    temp = root / "temp"
+    rollback = root / "rollback"
 
-    temp_dir = root / "temp"
-    current_dir = root / "current"
-    rollback_dir = root / "rollback"
+    if rollback.exists() or rollback.is_symlink():
+        raise RuntimeError("An unresolved rollback directory exists.")
 
-    if rollback_dir.exists() or rollback_dir.is_symlink():
-        raise RuntimeError(
-            "An unresolved rollback directory exists."
-        )
+    if not current.is_dir() or current.is_symlink():
+        raise FileNotFoundError("Current stream directory is missing or invalid.")
 
-    if not current_dir.is_dir():
-        raise FileNotFoundError(
-            "Current stream directory does not exist."
-        )
+    for name in STREAM_ASSETS:
+        path = temp / name
+        if not path.exists() or path.is_symlink():
+            raise FileNotFoundError(f"Invalid prepared asset: {name}")
 
-    assets = (
-        "audio",
-        "playlist.m3u",
-        "ezstream.xml",
-    )
-
-    # Verify that all required prepared assets exist.
-    for name in assets:
-        source = temp_dir / name
-
-        if not source.exists() or source.is_symlink():
-            raise FileNotFoundError(
-                f"Invalid prepared asset: {name}"
-            )
-
-    rollback_dir.mkdir(mode=0o700)
-
-    preserved = []
-    promoted = []
+    rollback.mkdir(mode=0o700)
+    completed = []
 
     try:
-        # Preserve the previous stream.
-        for name in assets:
-            source = current_dir / name
-
-            if source.exists():
-                source.rename(rollback_dir / name)
-                preserved.append(name)
-
-        # Promote the prepared replacement.
-        for name in assets:
-            source = temp_dir / name
-            source.rename(current_dir / name)
-            promoted.append(name)
+        _move_assets(current, rollback, completed)
+        _move_assets(temp, current, completed)
 
     except BaseException:
-        # Reverse completed moves if promotion fails.
-        for name in reversed(promoted):
-            (current_dir / name).rename(temp_dir / name)
+        for source, destination in reversed(completed):
+            destination.rename(source)
 
-        for name in reversed(preserved):
-            (rollback_dir / name).rename(current_dir / name)
-
-        rollback_dir.rmdir()
-
+        rollback.rmdir()
         raise
 
-    return current_dir
+    return current
 
 
 def rollback_promoted_assets(root):
-    """
-    Return promoted assets to temp/ and restore the
-    previously active assets from rollback/.
-
-    Caller must hold the processing lock and stop
-    the replacement Ezstream process first.
-    """
+    """Restore the previous collection and preserve the replacement."""
     root = Path(root)
+    current = root / "current"
+    temp = root / "temp"
+    rollback = root / "rollback"
 
-    temp_dir = root / "temp"
-    current_dir = root / "current"
-    rollback_dir = root / "rollback"
+    if not rollback.is_dir() or rollback.is_symlink():
+        raise FileNotFoundError("Rollback directory is missing or invalid.")
 
-    if not rollback_dir.is_dir():
-        raise FileNotFoundError(
-            "Rollback directory does not exist."
-        )
+    for name in STREAM_ASSETS:
+        path = temp / name
+        if path.exists() or path.is_symlink():
+            raise RuntimeError(f"Rollback destination already exists: {name}")
 
-    assets = (
-        "audio",
-        "playlist.m3u",
-        "ezstream.xml",
-    )
+    completed = []
 
-    # Prevent accidental overwriting of prepared assets.
-    for name in assets:
-        if (temp_dir / name).exists():
-            raise RuntimeError(
-                f"Rollback destination already exists: {name}"
-            )
+    try:
+        _move_assets(current, temp, completed)
+        _move_assets(rollback, current, completed)
 
-    # Return the replacement to temporary storage.
-    for name in assets:
-        source = current_dir / name
+    except BaseException:
+        for source, destination in reversed(completed):
+            destination.rename(source)
+        raise
 
-        if source.exists():
-            source.rename(temp_dir / name)
-
-    # Restore the previous stream.
-    for name in assets:
-        source = rollback_dir / name
-
-        if source.exists():
-            source.rename(current_dir / name)
-
-    rollback_dir.rmdir()
-
+    rollback.rmdir()
 
 def activate_background_stream(background_stream, lock_fd=None):
     """
@@ -259,6 +219,9 @@ def activate_background_stream(background_stream, lock_fd=None):
                     # Restore temporary configuration paths.
                     generate_playlist(temp_dir)
                     generate_ezstream_config(temp_dir)
+
+                if rollback_dir.exists() or rollback_dir.is_symlink():
+                    raise RuntimeError("An unresolved rollback directory exists.")
 
                 # Restart the previous broadcast if necessary.
                 if (
