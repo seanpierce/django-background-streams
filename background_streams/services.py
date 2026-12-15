@@ -49,6 +49,8 @@ from .stream_storage import (
 
 logger = logging.getLogger(__name__)
 
+STREAM_ASSETS = ("audio", "playlist.m3u", "ezstream.xml")
+
 
 def _process_background_stream(background_stream):
     """Prepare a replacement and commit its metadata before deleting the ZIP."""
@@ -199,11 +201,8 @@ def _launch_worker(command_name, log_filename, lock_fd, log_mode="ab"):
 
 
 def start_background_stream_processing():
-    """Validate the uploaded archive and launch its preparation worker."""
-
     with processing_lock() as lock_file:
         _ensure_no_pending_rollback()
-
         stream = BackgroundStream.objects.get(
             pk=BackgroundStream.SINGLETON_PK
         )
@@ -212,24 +211,19 @@ def start_background_stream_processing():
             raise ValueError("No ZIP archive has been uploaded.")
 
         if not stream.archive.storage.exists(stream.archive.name):
-            raise FileNotFoundError(
-                "Uploaded ZIP archive does not exist."
-            )
+            raise FileNotFoundError("Uploaded ZIP archive does not exist.")
 
         return _launch_worker(
-            command_name="process_background_stream",
-            log_filename="processing.log",
-            lock_fd=lock_file.fileno(),
-            log_mode="wb",
+            "process_background_stream",
+            "processing.log",
+            lock_file.fileno(),
+            "wb",
         )
 
 
 def start_background_stream_activation():
-    """Validate the prepared replacement and launch its activation worker."""
-
     with processing_lock() as lock_file:
         _ensure_no_pending_rollback()
-
         stream = BackgroundStream.objects.get(
             pk=BackgroundStream.SINGLETON_PK
         )
@@ -237,13 +231,10 @@ def start_background_stream_activation():
         validate_prepared_stream(stream)
 
         return _launch_worker(
-            command_name="activate_background_stream",
-            log_filename="activation.log",
-            lock_fd=lock_file.fileno(),
+            "activate_background_stream",
+            "activation.log",
+            lock_file.fileno(),
         )
-
-
-STREAM_ASSETS = ("audio", "playlist.m3u", "ezstream.xml")
 
 
 def _move_assets(source, destination, completed):
@@ -328,18 +319,13 @@ def rollback_promoted_assets(root):
 
     rollback.rmdir()
 
+
 def activate_background_stream(background_stream, lock_fd=None):
-    """
-    Activate a prepared background stream.
-
-    Preserve the previous stream until the replacement
-    has been started and playback has been verified.
-    """
+    """Activate the prepared collection, restoring the previous one on failure."""
     root = Path(settings.BACKGROUND_STREAM_ROOT)
-
-    current_dir = root / "current"
-    temp_dir = root / "temp"
-    rollback_dir = root / "rollback"
+    current = root / "current"
+    temp = root / "temp"
+    rollback = root / "rollback"
 
     lock = (
         processing_lock()
@@ -349,20 +335,16 @@ def activate_background_stream(background_stream, lock_fd=None):
 
     with lock:
         background_stream.refresh_from_db()
-
-        files = validate_prepared_stream(background_stream)
-
         _ensure_no_pending_rollback()
+        files = validate_prepared_stream(background_stream)
 
         if transaction.get_connection().in_atomic_block:
             raise RuntimeError(
-                "Activation must run outside an existing "
-                "database transaction."
+                "Activation must run outside a database transaction."
             )
 
         previous_running = is_background_stream_running()
 
-        # Initialize directories required for first-time services.
         initialize_runtime_directories(
             root,
             require_current=(
@@ -371,43 +353,29 @@ def activate_background_stream(background_stream, lock_fd=None):
         )
 
         promoted = False
-        replacement_started = False
+        start_attempted = False
 
         try:
-            # Stop the previous managed broadcast.
             if previous_running:
                 stop_background_stream()
 
-            # Preserve previous assets and promote the replacement.
             promote_prepared_assets(root)
             promoted = True
 
-            # Regenerate configurations using permanent paths.
-            generate_playlist(current_dir)
-            generate_ezstream_config(current_dir)
+            generate_playlist(current)
+            generate_ezstream_config(current)
 
-            # Start the replacement broadcast.
+            start_attempted = True
             pid = start_background_stream()
-            replacement_started = True
-
-            # Confirm actual audio delivery through Icecast.
             verify_background_stream()
 
-            # Record the successful services.
+            background_stream.uploaded_at = background_stream.pending_uploaded_at
+            background_stream.track_names = background_stream.pending_track_names
+            background_stream.activated_at = timezone.now()
+            background_stream.pending_uploaded_at = None
+            background_stream.pending_track_names = ""
+
             with transaction.atomic():
-                background_stream.uploaded_at = (
-                    background_stream.pending_uploaded_at
-                )
-
-                background_stream.track_names = (
-                    background_stream.pending_track_names
-                )
-
-                background_stream.activated_at = timezone.now()
-
-                background_stream.pending_uploaded_at = None
-                background_stream.pending_track_names = ""
-
                 background_stream.save(update_fields=[
                     "uploaded_at",
                     "track_names",
@@ -417,78 +385,42 @@ def activate_background_stream(background_stream, lock_fd=None):
                 ])
 
         except Exception:
-            logger.exception(
-                "Background stream activation failed."
-            )
+            logger.exception("Background stream activation failed.")
 
             try:
-                if replacement_started:
+                if start_attempted:
                     stop_background_stream()
 
                 if promoted:
                     rollback_promoted_assets(root)
+                    generate_playlist(temp)
+                    generate_ezstream_config(temp)
 
-                    # Restore temporary configuration paths.
-                    generate_playlist(temp_dir)
-                    generate_ezstream_config(temp_dir)
+                _ensure_no_pending_rollback()
 
-                if rollback_dir.exists() or rollback_dir.is_symlink():
-                    raise RuntimeError("An unresolved rollback directory exists.")
-
-                # Restart the previous broadcast if necessary.
-                if (
-                    previous_running
-                    and not is_background_stream_running()
-                ):
+                if previous_running and not is_background_stream_running():
                     start_background_stream()
                     verify_background_stream()
 
-            except Exception:
-                logger.exception(
-                    "Background stream rollback failed. "
-                    "Manual recovery may be required."
-                )
-
+            except Exception as error:
+                logger.exception("Background stream rollback failed.")
                 raise RuntimeError(
-                    "Activation and rollback failed. "
-                    "Inspect the streaming assets and logs "
-                    "before attempting another services."
-                )
+                    "Activation and rollback failed. Manual recovery required."
+                ) from error
 
             raise
 
-        # Activation succeeded. Previous assets are no longer needed.
         try:
-            (temp_dir / "audio").mkdir(
-                parents=True,
-                exist_ok=True,
-            )
-
-            (temp_dir / "audio" / ".gitkeep").touch()
-
-            shutil.rmtree(rollback_dir)
-
+            (temp / "audio").mkdir(mode=0o700, exist_ok=True)
+            (temp / "audio" / ".gitkeep").touch()
+            shutil.rmtree(rollback)
         except OSError:
-            logger.exception(
-                "Activation succeeded, but post-activation "
-                "filesystem cleanup failed."
-            )
+            logger.exception("Post-activation cleanup failed.")
 
         try:
             reset_processing_status()
-
         except OSError:
-            logger.exception(
-                "Activation succeeded, but processing status "
-                "could not be reset."
-            )
-
-        logger.info(
-            "Background stream activated successfully. "
-            "PID: %s, tracks: %s",
-            pid,
-            len(files),
-        )
+            logger.exception("Unable to reset processing status.")
 
         return {
             "pid": pid,
