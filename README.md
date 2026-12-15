@@ -93,7 +93,7 @@ Activate your host Django project's virtual environment before installing.
 Install a pinned release directly from GitHub using pip:
 
 ```bash
-python -m pip install "django-background-streams @ git+https://github.com/seanpierce/django-background-streams.git@v0.1.1"
+python -m pip install "django-background-streams @ git+https://github.com/seanpierce/django-background-streams.git@v0.1.2"
 ```
 
 Git must be installed to use a Git-based installation. No PyPI publication is required.
@@ -117,7 +117,7 @@ python -m pip install -e /path/to/django-background-streams
 If you have built or obtained the release wheel:
 
 ```bash
-python -m pip install /path/to/django_background_streams-0.1.1-py3-none-any.whl
+python -m pip install /path/to/django_background_streams-0.1.2-py3-none-any.whl
 ```
 
 Verify installation:
@@ -587,7 +587,7 @@ python manage.py test background_streams
 python manage.py makemigrations background_streams --check --dry-run
 ```
 
-The v0.1.1 regression suite contains 44 tests covering filesystem
+The v0.1.2 regression suite contains 45 tests covering filesystem
 locking, processing status, audio conversion, asset management,
 runtime initialization, preparation, activation, rollback,
 subprocess launching, broadcast management and admin behavior.
