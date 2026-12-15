@@ -89,14 +89,24 @@ def _read_process_identity():
     return None
 
 
-def get_background_stream_pid():
-    """Return the validated managed PID, or None if ownership cannot be verified."""
+def _managed_identity():
+    """Return the identity of the running background broadcast."""
     identity = _read_process_identity()
+
     if identity and pid_matches_background_process(
-        identity["pid"], identity["start_time"], identity["boot_id"]
+        identity["pid"],
+        identity["start_time"],
+        identity["boot_id"],
     ):
-        return identity["pid"]
+        return identity
+
     return None
+
+
+def get_background_stream_pid():
+    """Return the managed Ezstream PID, if running."""
+    identity = _managed_identity()
+    return identity["pid"] if identity else None
 
 
 def is_background_stream_running():
@@ -243,51 +253,59 @@ def stop_background_stream():
 
 
 def verify_background_stream(timeout=VERIFY_TIMEOUT):
-    """Check managed process continuity and MP3 delivery from the Icecast mount.
-
-    This is a delivery probe, not proof of source ownership or audio identity.
-    Network timeouts apply to socket operations rather than an absolute deadline.
-    """
+    """Confirm that the background broadcast is delivering audio."""
     if timeout <= 0:
         raise ValueError("Playback verification timeout must be positive.")
 
-    host = settings.EZSTREAM_HOST
-    port = settings.EZSTREAM_PORT
-    mountpoint = settings.BACKGROUND_MOUNTPOINT.lstrip("/")
-    url = f"http://{host}:{port}/{mountpoint}"
-    deadline = time.monotonic() + timeout
-    identity = _read_process_identity()
-    if not identity or not pid_matches_background_process(
-        identity["pid"], identity["start_time"], identity["boot_id"]
-    ):
+    identity = _managed_identity()
+
+    if identity is None:
         raise RuntimeError("The background broadcast process is not running.")
 
-    def same_process_running():
-        return pid_matches_background_process(
-            identity["pid"], identity["start_time"], identity["boot_id"]
-        )
+    url = (
+        f"http://{settings.EZSTREAM_HOST}:"
+        f"{settings.EZSTREAM_PORT}/"
+        f"{settings.BACKGROUND_MOUNTPOINT.lstrip('/')}"
+    )
 
+    deadline = time.monotonic() + timeout
     last_error = "Verification deadline expired."
+
     while (remaining := deadline - time.monotonic()) > 0:
-        if not same_process_running():
-            raise RuntimeError("The background broadcast stopped during verification.")
+        if _managed_identity() != identity:
+            raise RuntimeError(
+                "The background broadcast stopped during verification."
+            )
+
         try:
-            with urlopen(url, timeout=min(VERIFY_REQUEST_TIMEOUT, remaining)) as response:
-                content_type = response.headers.get_content_type()
-                if content_type != "audio/mpeg":
-                    raise RuntimeError(f"Unexpected stream content type: {content_type}")
-                audio_data = response.read(VERIFY_SAMPLE_SIZE)
-                if len(audio_data) != VERIFY_SAMPLE_SIZE:
-                    raise RuntimeError(f"Incomplete audio sample: {len(audio_data)} bytes.")
-            if not same_process_running():
-                raise RuntimeError("The background broadcast stopped during verification.")
+            with urlopen(
+                url,
+                timeout=min(VERIFY_REQUEST_TIMEOUT, remaining),
+            ) as response:
+                if response.headers.get_content_type() != "audio/mpeg":
+                    raise RuntimeError("Unexpected stream content type.")
+
+                if len(response.read(VERIFY_SAMPLE_SIZE)) != VERIFY_SAMPLE_SIZE:
+                    raise RuntimeError("Incomplete audio sample.")
+
+            if _managed_identity() != identity:
+                raise RuntimeError(
+                    "The background broadcast stopped during verification."
+                )
+
             if time.monotonic() <= deadline:
                 return True
+
             last_error = "Audio sample arrived after the verification deadline."
+
         except (OSError, RuntimeError) as exception:
             last_error = str(exception)
+
         remaining = deadline - time.monotonic()
+
         if remaining > 0:
             time.sleep(min(VERIFY_RETRY_INTERVAL, remaining))
 
-    raise RuntimeError(f"Unable to verify background stream playback: {last_error}")
+    raise RuntimeError(
+        f"Unable to verify background stream playback: {last_error}"
+    )
