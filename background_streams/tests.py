@@ -27,7 +27,7 @@ from django.db import IntegrityError, transaction
 from django.test import RequestFactory, SimpleTestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 
-from . import activation, broadcast, processes, services, status, stream_assets, stream_audio, stream_storage
+from . import activation, broadcast, services, status, stream_assets, stream_audio, stream_storage
 from .admin import BackgroundStreamAdmin
 from .locks import ProcessingInProgressError, inherited_processing_lock, is_processing_locked, processing_lock
 from .models import BackgroundStream
@@ -726,9 +726,9 @@ class LauncherTests(RuntimeMixin, TransactionTestCase):
             self.assertTrue(kwargs["start_new_session"])
             self.assertTrue(kwargs["close_fds"])
             return child
-        with patch.object(processes.subprocess, "Popen", side_effect=launch), \
-             patch.object(processes.threading, "Thread") as thread:
-            self.assertEqual(processes.start_background_stream_processing(), 12345)
+        with patch.object(services.subprocess, "Popen", side_effect=launch), \
+             patch.object(services.threading, "Thread") as thread:
+            self.assertEqual(services.start_background_stream_processing(), 12345)
         thread.return_value.start.assert_called_once()
         self.assertEqual(stat.S_IMODE((self.root / "processing.log").stat().st_mode), 0o600)
         self.assertFalse(is_processing_locked())

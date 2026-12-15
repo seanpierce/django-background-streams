@@ -17,7 +17,7 @@ from django.views.decorators.http import require_GET, require_POST
 from .activation import discard_prepared_stream
 from .locks import ProcessingInProgressError, is_processing_locked, processing_lock
 from .models import BackgroundStream
-from .processes import (
+from .services import (
     start_background_stream_activation,
     start_background_stream_processing,
 )
