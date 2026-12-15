@@ -735,22 +735,39 @@ class LauncherTests(RuntimeMixin, TransactionTestCase):
 
 
 class BroadcastTests(RuntimeMixin, SimpleTestCase):
-    def test_unrelated_process_is_not_recognized_as_ezstream(self):
-        broadcast.write_process_identity(os.getpid())
-        self.assertIsNone(broadcast.get_background_stream_pid())
-        self.assertEqual(stat.S_IMODE((self.root / "ezstream.pid").stat().st_mode), 0o600)
+    def test_running_service(self):
+        with patch.object(
+            broadcast.subprocess,
+            "check_output",
+            return_value="12345\n",
+        ):
+            self.assertEqual(
+                broadcast.get_background_stream_pid(), 12345
+            )
+            self.assertTrue(
+                broadcast.is_background_stream_running()
+            )
 
-    def test_malformed_pid_record_is_rejected(self):
-        (self.root / "ezstream.pid").write_text('{"pid": true}')
-        self.assertIsNone(broadcast.get_background_stream_pid())
+    def test_stopped_service(self):
+        with patch.object(
+            broadcast.subprocess,
+            "check_output",
+            return_value="0\n",
+        ):
+            self.assertFalse(
+                broadcast.is_background_stream_running()
+            )
 
-    def test_playback_verification_with_simulated_response(self):
+    def test_playback_verification(self):
         response = Mock()
         response.headers.get_content_type.return_value = "audio/mpeg"
         response.read.return_value = b"a" * 4096
-        with patch.object(broadcast, "_read_process_identity", return_value={"pid": 12345, "start_time": 1, "boot_id": "test"}), \
-             patch.object(broadcast, "pid_matches_background_process", return_value=True), \
-             patch.object(broadcast, "urlopen") as open_url:
+
+        with patch.object(
+            broadcast,
+            "is_background_stream_running",
+            return_value=True,
+        ), patch.object(broadcast, "urlopen") as open_url:
             open_url.return_value.__enter__.return_value = response
             self.assertTrue(broadcast.verify_background_stream())
 
