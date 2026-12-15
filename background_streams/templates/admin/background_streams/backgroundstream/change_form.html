@@ -12,7 +12,13 @@
 {% endblock %}
 
 {% block field_sets %}
-    {% comment %}Workflow panels require a saved singleton record.{% endcomment %}
+    <ol class="background-workflow"
+        data-step="{% if original.has_prepared_stream %}3{% elif original.has_archive %}2{% else %}1{% endif %}">
+        <li>Upload</li>
+        <li>Prepare</li>
+        <li>Review</li>
+        <li>Activate</li>
+    </ol>
     {% if original %}
         {% include "admin/background_streams/backgroundstream/partials/preparation_panel.html" %}
         {% include "admin/background_streams/backgroundstream/partials/prepared_panel.html" %}

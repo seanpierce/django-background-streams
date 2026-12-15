@@ -50,13 +50,13 @@ function initialize(panel, form) {
 
     /** Ignore a superseded status response whenever a mutation starts. */
     async function refreshStatus() {
-        if (operation || reloading) return;
+        if (operation || reloading || form.dataset.uploading) return;
         statusRequest?.abort();
         const request = new AbortController();
         statusRequest = request;
         try {
             const data = await api.status(request.signal);
-            if (statusRequest !== request || operation || reloading) return;
+            if (statusRequest !== request || operation || reloading || form.dataset.uploading) return;
             latestStatus = data;
             available = true;
             if (failure?.network) failure = null;
@@ -67,7 +67,7 @@ function initialize(panel, form) {
             wasLocked = Boolean(data.locked);
             render();
         } catch (error) {
-            if (request.signal.aborted || statusRequest !== request || operation || reloading) return;
+            if (request.signal.aborted || statusRequest !== request || operation || reloading || form.dataset.uploading) return;
             available = false;
             failure ||= { message: error.message, network: true, prepared: Boolean(latestStatus?.has_prepared_stream) };
             render();

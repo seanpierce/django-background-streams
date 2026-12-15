@@ -35,7 +35,7 @@ The application maintains one active stream and one pending replacement. It is d
 - Processing progress, track listings and confirmation dialogs in the admin.
 - Automatic initialization of private runtime directories.
 - Filesystem locking to prevent conflicting operations.
-- Dedicated Ezstream process management with Linux process identity validation.
+- Systemd-managed Ezstream broadcasting with automatic restart and playback verification.
 - Playback verification and best-effort rollback during activation.
 - Cleanup of successfully processed archives and superseded streaming assets.
 
@@ -47,7 +47,7 @@ Preparation does not intentionally interrupt the active stream. Activation requi
 | --- | --- |
 | Python | 3.12 or newer |
 | Django | 6.0.x (`>=6.0,<6.1`) |
-| Operating system | Linux with `/proc`, `flock` and PID file descriptor support |
+| Operating system | Linux with systemd and `flock` support |
 | FFmpeg | Audio conversion with the `libmp3lame` encoder |
 | FFprobe | Audio validation |
 | Ezstream | Executable at `/usr/bin/ezstream`, supporting the generated `servers`, `streams` and `intakes` XML configuration |
@@ -259,7 +259,7 @@ Configure the listening port and source password to match the Django settings. F
 
 These are fragments to integrate into the existing Icecast configuration, not a complete replacement file. Preserve other authentication, networking and mount settings. The package's generated Ezstream configuration supplies the mountpoint when connecting; a separate explicit mount definition is not normally necessary unless the server requires custom mount options.
 
-For a local systemd-managed installation, after configuring Icecast:
+After configuring Icecast, enable and start the service:
 
 ```bash
 sudo systemctl enable --now icecast2
@@ -274,7 +274,8 @@ Check connectivity before attempting activation:
 curl -I http://127.0.0.1:8001/
 ```
 
-Reserve a mountpoint exclusively for the background stream. Do not configure another Ezstream instance or streaming client to publish to that same mountpoint. The package manages its own Ezstream process; it does not take ownership of an independently launched source process.
+Reserve a mountpoint exclusively for the background stream. Do not configure another Ezstream instance or streaming client to publish to that same mountpoint. The package controls Ezstream through a dedicated systemd service named
+`ezstream.service`. Do not launch another Ezstream process independently.
 
 After successful activation, listeners can connect to a URL such as:
 
@@ -283,6 +284,109 @@ http://127.0.0.1:8001/background.mp3
 ```
 
 For remote listeners, substitute your public streaming hostname or reverse-proxy URL. Configure access controls, TLS and any public streaming endpoint separately. The loopback example is only accessible on the local host.
+
+## Ezstream setup
+
+The package uses systemd to manage the Ezstream broadcast process,
+including startup, shutdown, automatic restart and logging.
+
+### 1. Configure the systemd service
+
+Create `/etc/systemd/system/ezstream.service`:
+
+```ini
+[Unit]
+Description=Background Ezstream Broadcast
+After=network.target icecast2.service
+PartOf=icecast2.service
+
+[Service]
+Type=simple
+User=django
+Group=django
+WorkingDirectory=/path/to/background_streams/current
+ExecStart=/usr/bin/ezstream -c /path/to/background_streams/current/ezstream.xml
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Replace the example user, group and directory paths with those
+appropriate for your installation. The service must have permission
+to access the generated configuration, playlist and audio files.
+
+The working directory must correspond to the `current` directory
+under your configured background stream root.
+
+Validate and load the service:
+
+```bash
+sudo systemd-analyze verify /etc/systemd/system/ezstream.service
+sudo systemctl daemon-reload
+```
+
+### 2. Configure service permissions
+
+The Django application requires permission to start and stop the
+Ezstream service without an interactive password prompt.
+
+Create a restricted sudoers configuration:
+
+```bash
+sudo visudo -f /etc/sudoers.d/background-streams
+```
+
+Add the following rule, replacing `django` with the operating system
+user running your Django application:
+
+```text
+django ALL=(root) NOPASSWD: /usr/bin/systemctl start ezstream.service, /usr/bin/systemctl stop ezstream.service
+```
+
+Set the appropriate permissions and validate the configuration:
+
+```bash
+sudo chown root:root /etc/sudoers.d/background-streams
+sudo chmod 0440 /etc/sudoers.d/background-streams
+sudo visudo -c
+```
+
+### 3. Verify the service
+
+```bash
+systemctl show ezstream.service \
+    -p LoadState \
+    -p ActiveState \
+    -p MainPID
+```
+
+On a new installation, the service should be loaded but inactive.
+Do not start it before activating your first background stream
+through the Django admin.
+
+After successful activation, enable the service to automatically
+start following a system reboot:
+
+```bash
+sudo systemctl enable ezstream.service
+```
+
+### 4. Troubleshooting
+
+Inspect the service status and broadcast logs:
+
+```bash
+systemctl status ezstream.service
+sudo journalctl -u ezstream.service -n 100 --no-pager
+```
+
+Follow broadcast logs in real time:
+
+```bash
+sudo journalctl -u ezstream.service -f
+```
 
 ## Using the admin interface
 
@@ -355,8 +459,6 @@ BACKGROUND_STREAM_ROOT/
 ├── processing.json
 ├── processing.log
 ├── activation.log
-├── ezstream.pid
-└── ezstream.log
 ```
 
 Not every directory or file exists at every stage.
@@ -384,8 +486,6 @@ missing active assets before attempting another operation.
 | `processing.json` | Preparation state, counters, timestamps and errors. |
 | `processing.log` | Preparation subprocess output. |
 | `activation.log` | Activation subprocess output. |
-| `ezstream.pid` | JSON process identity record, including PID, boot ID and process start time. |
-| `ezstream.log` | Broadcast process output and errors. |
 | `playlist.m3u` | List of absolute paths to converted audio. |
 | `ezstream.xml` | Generated Icecast connection and shuffled, looping playlist configuration. |
 
@@ -418,13 +518,11 @@ The database records the configured stream, not continuous live broadcast health
 | `models.py` | Singleton model and stream metadata. |
 | `storage.py` | Host-configured filesystem storage factory for ZIP uploads. |
 | `admin.py` | Admin forms, permissions, workflow endpoints and notifications. |
-| `services.py` | Audio preparation orchestration. |
+| `services.py` | Archive preparation, management-command subprocess launch, lock handoff, activation and rollback orchestration. |
 | `stream_audio.py` | ZIP audio extraction, filenames, FFmpeg conversion and FFprobe validation. |
 | `stream_assets.py` | Playlist and XML generation and prepared asset validation. |
 | `stream_storage.py` | Runtime directory initialization, path validation and temporary asset cleanup. |
-| `activation.py` | Asset promotion, playback verification, metadata commit and rollback orchestration. |
-| `broadcast.py` | Dedicated Ezstream process identity, startup, shutdown and HTTP playback verification. |
-| `processes.py` | Management-command subprocess launch and lock handoff. |
+| `broadcast.py` | Systemd service control and HTTP playback verification. |
 | `locks.py` | Linux filesystem locking. |
 | `status.py` | Atomic JSON progress records and interrupted preparation detection. |
 | `tests.py` | Automated regression tests. |
@@ -455,9 +553,13 @@ Broadcast control validates the Linux boot ID, process start time, executable, c
 
 ## Local development and testing
 
-The package is developed and tested through a configured Django
-host project. A separate standalone Django test project is not
-required.
+Broadcast control delegates Ezstream startup, shutdown and process tracking
+to systemd. The systemd service handles automatic restart according to its
+configured restart policy and records broadcast output in the system journal.
+
+Activation checks that the expected Icecast mount responds with MP3 content
+and delivers audio bytes. This is a practical startup check, not comprehensive
+audio decoding or definitive source authentication.
 
 Clone the repository:
 
@@ -548,7 +650,7 @@ ROOT=runtime/background_streams
 
 tail -n 100 "$ROOT/processing.log"
 tail -n 100 "$ROOT/activation.log"
-tail -n 100 "$ROOT/ezstream.log"
+journalctl -u ezstream.service -n 100 --no-pager
 ```
 
 Some log files may not exist until their corresponding operation has run. Review logs locally and redact secrets and sensitive paths before sharing them.

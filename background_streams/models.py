@@ -13,6 +13,7 @@ from .storage import get_archive_storage
 
 
 ARCHIVE_HELP_TEXT = (
+    "<strong>The initial archive upload may take several minutes, depending on its size and your internet connection.</strong><br><br>"
     "* Upload a ZIP archive containing audio files for the new background stream.\n"
     "* Supported formats: MP3, WAV, AIFF, AIF, FLAC, M4A, AAC, OGG, OPUS and WMA.\n"
     "* All tracks will be converted to stereo MP3 (44.1 kHz, 128 kbps CBR).\n"

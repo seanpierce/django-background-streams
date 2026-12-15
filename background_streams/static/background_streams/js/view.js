@@ -21,7 +21,7 @@ export function createUploadControl(form) {
     const archiveRow = form.querySelector(".field-archive");
     const clearInput = form.querySelector('[name="archive-clear"]');
     // The upload control retains Django's normal form submission behavior.
-    let uploadButton;
+    let uploadButton, cancelButton;
     if (archiveInput && archiveRow) {
         uploadButton = document.createElement("input");
         Object.assign(uploadButton, {
@@ -29,6 +29,22 @@ export function createUploadControl(form) {
             className: "default archive-upload-button", disabled: true, hidden: true,
         });
         archiveInput.insertAdjacentElement("afterend", uploadButton);
+
+        cancelButton = document.createElement("button");
+
+        Object.assign(cancelButton, {
+            type: "button",
+            textContent: "Cancel",
+            className: "button archive-cancel-button",
+            hidden: true,
+        });
+
+        uploadButton.insertAdjacentElement("afterend", cancelButton);
+
+        cancelButton.addEventListener("click", () => {
+            archiveInput.value = "";
+            archiveInput.dispatchEvent(new Event("change", { bubbles: true }));
+        });
     }
     const saveButtons = [...form.querySelectorAll('[type="submit"]')];
 
@@ -37,9 +53,105 @@ export function createUploadControl(form) {
         disable(clearInput, locked);
         const selected = Boolean(archiveInput?.files?.length);
         hide(uploadButton, !selected);
+        hide(cancelButton, !selected || locked);
         for (const button of saveButtons) {
             disable(button, locked || (button.name === "_save" && !selected));
         }
+    }
+
+    if (uploadButton) {
+        const uploadStatus = document.createElement("div");
+
+        uploadStatus.className = "archive-upload-status";
+        uploadStatus.hidden = true;
+        uploadStatus.innerHTML = `
+            <strong role="status">Uploading archive...</strong>
+            <progress max="100" value="0"></progress>
+            <small></small>
+        `;
+
+        uploadButton.parentElement.insertAdjacentElement("afterend", uploadStatus);
+
+        const message = uploadStatus.querySelector("strong");
+        const progress = uploadStatus.querySelector("progress");
+        const details = uploadStatus.querySelector("small");
+
+        form.addEventListener("submit", event => {
+            event.preventDefault();
+
+            if (form.dataset.uploading || !archiveInput.files.length) {
+                return;
+            }
+
+            const data = new FormData(form);
+            data.set("_save", "Upload archive");
+
+            form.dataset.uploading = "true";
+            uploadStatus.hidden = false;
+            message.textContent = "Uploading archive...";
+            progress.value = 0;
+            details.textContent = "";
+
+            lockForm(true);
+
+            const xhr = new XMLHttpRequest();
+            const started = performance.now();
+
+            xhr.upload.addEventListener("progress", event => {
+                if (!event.lengthComputable) return;
+
+                const percentage = event.loaded / event.total * 100;
+                const elapsed = (performance.now() - started) / 1000;
+                const speed = event.loaded / Math.max(elapsed, 0.001);
+                const remaining = Math.ceil(
+                    (event.total - event.loaded) / speed
+                );
+
+                progress.value = percentage;
+
+                details.textContent =
+                    `${Math.floor(percentage)}% · ` +
+                    `${(event.loaded / 1048576).toFixed(1)} of ` +
+                    `${(event.total / 1048576).toFixed(1)} MiB · ` +
+                    `${(speed / 1048576).toFixed(1)} MiB/s · ` +
+                    `${Math.floor(remaining / 60)}m ` +
+                    `${remaining % 60}s remaining`;
+            });
+
+            xhr.upload.addEventListener("load", () => {
+                progress.value = 100;
+                message.textContent = "Saving archive on server...";
+                details.textContent = "Transfer complete. Please wait.";
+            });
+
+            xhr.onload = () => {
+                const error = xhr.response?.querySelector(
+                    ".errorlist, .messagelist .error, .messagelist .warning"
+                );
+
+                if (xhr.status >= 200 && xhr.status < 300 && !error) {
+                    window.location.assign(xhr.responseURL);
+                    return;
+                }
+
+                delete form.dataset.uploading;
+                lockForm(false);
+                message.textContent = "Upload could not be confirmed.";
+                details.textContent = error?.textContent.trim() ||
+                    `Server returned HTTP ${xhr.status}. Refresh before retrying.`;
+            };
+
+            xhr.onerror = () => {
+                delete form.dataset.uploading;
+                lockForm(false);
+                message.textContent = "Upload connection interrupted.";
+                details.textContent = "Refresh to check the archive before retrying.";
+            };
+
+            xhr.open("POST", form.action);
+            xhr.responseType = "document";
+            xhr.send(data);
+        });
     }
 
     return { archiveInput, lockForm };
@@ -80,6 +192,10 @@ export function createView(panel, form) {
         const tracks = data.pending_track_names || [];
         text(preparedCount, `${tracks.length} tracks successfully prepared.`);
         text(preparedTracks, tracks.join("\n"));
+        text(byId("prepared-stream-notice"), data.has_active_stream
+            ? "Your current broadcast will remain unaffected until activation. Activation may briefly interrupt playback."
+            : "Activate your prepared collection to start your first background broadcast."
+        );
         hide(preparedDate, !data.pending_uploaded_at);
         if (data.pending_uploaded_at) {
             text(preparedDate, `Archive uploaded at: ${new Date(data.pending_uploaded_at).toLocaleString()}`);
@@ -99,17 +215,34 @@ export function createView(panel, form) {
         for (const element of [progress, percentage, count, track]) hide(element, !progressStates.has(displayStatus));
         text(status, busy && !["processing", "finalizing"].includes(data.status)
             ? "Background stream is busy..." : labels[displayStatus] || "Unknown status");
-        text(notice, busy ? "ZIP archive uploads are temporarily disabled while the background stream is busy."
-            : dirty ? "Upload your selected ZIP archive before starting processing."
-            : data.has_archive ? 'Your ZIP archive has been uploaded successfully. Click "Process uploaded archive" to begin.'
-            : data.status === "completed" ? "Your prepared background stream is ready for activation."
-            : "Upload a ZIP archive to begin.");
+        text(notice, busy
+            ? data.has_active_stream
+                ? "Your current broadcast will continue playing during preparation."
+                : "Your first background stream is being prepared."
+            : dirty
+                ? "Upload your selected ZIP archive before starting processing."
+            : data.has_archive
+                ? data.has_active_stream
+                    ? 'Click "Process uploaded archive" to begin. Your current broadcast will remain unaffected.'
+                    : 'Click "Process uploaded archive" to prepare your first background stream.'
+            : data.status === "completed"
+                ? "Your prepared background stream is ready for activation."
+                : "Upload a ZIP archive to begin."
+        );
     }
 
     function render(data, { busy, dirty, available, failure, hasEndpoint }) {
         renderPrepared(data);
         hide(archiveRow, Boolean(data.has_archive || data.has_prepared_stream || busy));
-        activeRows.forEach(row => hide(row, !data.has_active_stream));
+        const replacing = Boolean(
+            dirty || data.has_archive || data.has_prepared_stream || busy
+        );
+
+        hide(form.querySelector(".background-workflow"), !replacing);
+
+        activeRows.forEach(row => hide(
+            row, !data.has_active_stream || replacing
+        ));
         form.querySelectorAll(".submit-row").forEach(row => hide(row, Boolean(data.has_prepared_stream)));
 
         const needsRefresh = !busy && data.can_upload && buttons.process && !archiveInput;
@@ -134,6 +267,9 @@ export function createView(panel, form) {
 
     /** Disable every mutation before an HTTP request is issued. */
     function begin(action, message) {
+        if (action === "activate") {
+            form.querySelector(".background-workflow").dataset.step = "4";
+        }
         Object.values(buttons).forEach(button => disable(button, true));
         lockForm(true);
         text(error, "");
