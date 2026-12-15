@@ -343,6 +343,17 @@ def activate_background_stream(background_stream, lock_fd=None):
                 "Activation must run outside a database transaction."
             )
 
+        for action in ("start", "stop"):
+            subprocess.run(
+                [
+                    "sudo", "-n", "-l",
+                    "/usr/bin/systemctl", action, "ezstream.service",
+                ],
+                check=True,
+                timeout=5,
+                stdout=subprocess.DEVNULL,
+            )
+
         previous_running = is_background_stream_running()
 
         initialize_runtime_directories(

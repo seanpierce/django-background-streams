@@ -398,9 +398,26 @@ class WorkflowTests(RuntimeMixin, TransactionTestCase):
 
     def setUp(self):
         super().setUp()
+
+        original_run = services.subprocess.run
+
+        def mock_run(command, *args, **kwargs):
+            if command[:3] == ["sudo", "-n", "-l"]:
+                return services.subprocess.CompletedProcess(command, 0)
+
+            return original_run(command, *args, **kwargs)
+
+        patcher = patch.object(
+            services.subprocess, "run", side_effect=mock_run
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
         self.make_assets("current", "Old.mp3")
         self.stream = BackgroundStream.objects.create(
-            track_names="Old.mp3", uploaded_at=timezone.now(), activated_at=timezone.now(),
+            track_names="Old.mp3",
+            uploaded_at=timezone.now(),
+            activated_at=timezone.now(),
         )
         self.original = self.snapshot()
 
@@ -467,6 +484,27 @@ class WorkflowTests(RuntimeMixin, TransactionTestCase):
         self.assertTrue(archive.exists())
         self.assertEqual(self.snapshot(), self.original)
 
+    def test_activation_permission_denied_preserves_assets(self):
+        self.prepare_fixture()
+        previous_time = self.stream.activated_at
+
+        with patch.object(
+            services.subprocess,
+            "run",
+            side_effect=services.subprocess.CalledProcessError(1, "sudo"),
+        ), patch.object(
+            services, "start_background_stream"
+        ) as start, patch.object(
+            services, "stop_background_stream"
+        ) as stop:
+            with self.assertRaises(services.subprocess.CalledProcessError):
+                services.activate_background_stream(self.stream)
+
+        start.assert_not_called()
+        stop.assert_not_called()
+
+        self.stream.refresh_from_db()
+
     def test_activation_commits_only_after_verification(self):
         self.prepare_fixture()
         with patch.object(services, "is_background_stream_running", return_value=False), \
@@ -527,6 +565,20 @@ class FreshInstallationTests(RuntimeMixin, TransactionTestCase):
 
     def setUp(self):
         super().setUp()
+
+        original_run = services.subprocess.run
+
+        def mock_run(command, *args, **kwargs):
+            if command[:3] == ["sudo", "-n", "-l"]:
+                return services.subprocess.CompletedProcess(command, 0)
+
+            return original_run(command, *args, **kwargs)
+
+        patcher = patch.object(
+            services.subprocess, "run", side_effect=mock_run
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
         shutil.rmtree(self.root)
 

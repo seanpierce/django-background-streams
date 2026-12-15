@@ -240,6 +240,10 @@ export function createView(panel, form) {
 
         hide(form.querySelector(".background-workflow"), !replacing);
 
+        if (failure && data.has_prepared_stream) {
+            form.querySelector(".background-workflow").dataset.step = "3";
+        }
+
         activeRows.forEach(row => hide(
             row, !data.has_active_stream || replacing
         ));
